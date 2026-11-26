@@ -389,7 +389,18 @@ document.querySelectorAll('.research-fig').forEach(fig => {
    back to the start and fades in, so the restart is visible. A pause by the
    viewer sticks. The file is only fetched once the figure first scrolls
    into view.
+
+   Safari (and every browser on iOS/iPadOS, which all use WebKit) cannot show
+   the alpha channel of a WebM. There the page plays an mp4 instead
+   (data-stacked) whose frames hold the colour in the top half and the alpha
+   as a grey mask in the bottom half; the two are recombined on a canvas.
    ════════════════════════════════════════════════════ */
+
+const noWebmAlpha = (() => {
+  const ua = navigator.userAgent;
+  return /AppleWebKit/.test(ua) && !/Chrome|Chromium|Edg\/|OPR\//.test(ua)
+    || /[?&]stacked\b/.test(location.search);   // research.html?stacked: test the fallback anywhere
+})();
 
 document.querySelectorAll('.alpha-video').forEach(box => {
   const video = box.querySelector('video');
@@ -398,6 +409,63 @@ document.querySelectorAll('.alpha-video').forEach(box => {
   const HOLD = 900, FADE = 400;   // ms on the last frame, ms per fade (matches the CSS)
 
   let userPaused = false, inView = true, restarting = false, timers = [];
+
+  if (noWebmAlpha && video.dataset.stacked) setupStacked();
+
+  // Safari: recombine colour (top half) and mask (bottom half) on a canvas
+  function setupStacked() {
+    const W = +video.getAttribute('width'), H = +video.getAttribute('height');
+    const canvas = document.createElement('canvas');
+    canvas.width = W; canvas.height = H;
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', video.getAttribute('aria-label') || '');
+    const ctx = canvas.getContext('2d');
+    const work = document.createElement('canvas');
+    work.width = W; work.height = 2 * H;
+    const wctx = work.getContext('2d', { willReadFrequently: true });
+    const out = ctx.createImageData(W, H);
+    const o = out.data, N = W * H * 4;
+
+    box.classList.add('is-stacked');
+    box.insertBefore(canvas, video);
+    canvas.addEventListener('click', () => toggle());
+    const webmSrc = video.getAttribute('src');
+    video.src = video.dataset.stacked;
+
+    // the transparent poster until the first frame arrives
+    const poster = new Image();
+    poster.onload = () => { if (video.currentTime === 0 && video.paused) ctx.drawImage(poster, 0, 0, W, H); };
+    poster.src = video.getAttribute('poster');
+
+    let failed = false;
+    function draw() {
+      if (failed) return;
+      wctx.drawImage(video, 0, 0, W, 2 * H);
+      let s;
+      try { s = wctx.getImageData(0, 0, W, 2 * H).data; }
+      catch (e) {   // pixels not readable (e.g. page opened from file://): show the plain WebM
+        failed = true;
+        box.classList.remove('is-stacked');
+        canvas.remove();
+        video.src = webmSrc;
+        return;
+      }
+      for (let k = 0; k < N; k += 4) {
+        o[k] = s[k]; o[k + 1] = s[k + 1]; o[k + 2] = s[k + 2];
+        const m = s[N + k];
+        o[k + 3] = m < 6 ? 0 : m;   // clip compression noise in the empty background
+      }
+      ctx.putImageData(out, 0, 0);
+    }
+    const useVFC = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
+    function loop() {
+      if (video.readyState >= 2) draw();
+      if (video.paused || video.ended) return;
+      useVFC ? video.requestVideoFrameCallback(loop) : requestAnimationFrame(loop);
+    }
+    video.addEventListener('play', loop);
+    video.addEventListener('seeked', () => { if (video.paused && video.readyState >= 2) draw(); });
+  }
 
   const setIcon = () => {
     const running = !video.paused || restarting;
@@ -410,7 +478,7 @@ document.querySelectorAll('.alpha-video').forEach(box => {
     timers.forEach(clearTimeout);
     timers = [];
     restarting = false;
-    video.classList.remove('is-fading');
+    box.classList.remove('is-fading');
   }
 
   // the break between two runs: hold, fade out, rewind, fade back in while playing
@@ -419,10 +487,10 @@ document.querySelectorAll('.alpha-video').forEach(box => {
     restarting = true;
     setIcon();
     timers.push(setTimeout(() => {
-      video.classList.add('is-fading');
+      box.classList.add('is-fading');
       timers.push(setTimeout(() => {
         video.currentTime = 0;
-        video.classList.remove('is-fading');
+        box.classList.remove('is-fading');
         restarting = false;
         if (!userPaused && inView) play();
         setIcon();
@@ -445,84 +513,6 @@ document.querySelectorAll('.alpha-video').forEach(box => {
     inView = entry.isIntersecting;
     if (inView) { if (!userPaused && !restarting) play(); }
     else { cancelRestart(); if (!video.paused) video.pause(); setIcon(); }
-  }, { threshold: 0.5 }).observe(box);
-});
-
-/* ════════════════════════════════════════════════════
-   Keyed video (currently unused; kept for the Safari fallback): the renders
-   have a near-black background (about rgb 17),
-   which is made transparent frame by frame on a canvas. Plays muted and
-   looping while on screen; a pause by the viewer sticks. The file is only
-   fetched once the figure first scrolls into view.
-   ════════════════════════════════════════════════════ */
-
-document.querySelectorAll('.keyed-video').forEach(box => {
-  const video = box.querySelector('video');
-  const canvas = box.querySelector('canvas');
-  const btn = box.querySelector('.video-toggle');
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const BG = 17, LO = 24, HI = 52;   // max channel <= LO: transparent, >= HI: opaque
-
-  function fallback() {
-    box.classList.add('is-fallback');
-    video.controls = true;
-    video.poster = video.dataset.poster;
-  }
-
-  function drawKeyed(src) {
-    ctx.drawImage(src, 0, 0, canvas.width, canvas.height);
-    let img;
-    try { img = ctx.getImageData(0, 0, canvas.width, canvas.height); }
-    catch (e) { fallback(); return false; }   // e.g. opened from file://
-    const d = img.data;
-    for (let k = 0; k < d.length; k += 4) {
-      const m = Math.max(d[k], d[k + 1], d[k + 2]);
-      if (m >= HI) continue;
-      if (m <= LO) { d[k + 3] = 0; continue; }
-      const a = (m - LO) / (HI - LO);
-      // undo the blend with the dark background, so edges do not get a grey halo
-      const lift = BG * (1 - a);
-      d[k] = Math.min(255, (d[k] - lift) / a);
-      d[k + 1] = Math.min(255, (d[k + 1] - lift) / a);
-      d[k + 2] = Math.min(255, (d[k + 2] - lift) / a);
-      d[k + 3] = Math.round(255 * a);
-    }
-    ctx.putImageData(img, 0, 0);
-    return true;
-  }
-
-  // the poster, keyed the same way, until the video plays
-  const poster = new Image();
-  poster.onload = () => { if (video.paused && video.currentTime === 0) drawKeyed(poster); };
-  poster.src = video.dataset.poster;
-
-  const useVFC = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
-  function loop() {
-    if (video.paused || video.ended) return;
-    if (video.readyState >= 2 && !drawKeyed(video)) return;
-    useVFC ? video.requestVideoFrameCallback(loop) : requestAnimationFrame(loop);
-  }
-
-  let userPaused = false;
-  const setIcon = () => {
-    btn.innerHTML = video.paused ? '<i class="fas fa-play"></i>' : '<i class="fas fa-pause"></i>';
-    btn.setAttribute('aria-label', video.paused ? 'Play' : 'Pause');
-  };
-  video.addEventListener('play', () => { setIcon(); loop(); });
-  video.addEventListener('pause', setIcon);
-
-  const toggle = () => {
-    if (video.paused) { userPaused = false; video.play().catch(() => {}); }
-    else { userPaused = true; video.pause(); }
-  };
-  btn.addEventListener('click', toggle);
-  canvas.addEventListener('click', toggle);
-
-  if (reduced || !('IntersectionObserver' in window)) return;
-  new IntersectionObserver(([entry]) => {
-    if (entry.isIntersecting) { if (!userPaused) video.play().catch(() => {}); }
-    else if (!video.paused) video.pause();
   }, { threshold: 0.5 }).observe(box);
 });
 

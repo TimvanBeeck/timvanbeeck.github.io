@@ -1402,19 +1402,16 @@ a.embed-alt:hover { color: var(--accent); }
 #axisym-canvas { display: block; width: 100%; aspect-ratio: 5 / 3; }
 #unfitted-canvas { display: block; width: 100%; aspect-ratio: 2 / 1.08; }
 
-/* Video figure: the video is drawn onto a canvas with its black background keyed out */
-.keyed-video { position: relative; max-width: 22rem; margin: 0 auto; }
-.keyed-video canvas { display: block; width: 100%; height: auto; cursor: pointer; }
-.keyed-video video { display: none; }
-.keyed-video.is-fallback canvas { display: none; }
-.keyed-video.is-fallback video { display: block; width: 100%; height: auto; border-radius: 6px; background: #111; }
-.keyed-video.is-fallback .video-toggle { display: none; }
-
 /* Video figure: the video itself has an alpha channel (VP9 WebM), so it sits
-   directly on the section background in light and dark mode */
+   directly on the section background in light and dark mode. In Safari a
+   colour+mask mp4 is recombined on a canvas (.is-stacked); the video stays in
+   the layout, invisible under the canvas, so WebKit keeps playing it. */
 .alpha-video { position: relative; max-width: 22rem; margin: 0 auto; }
-.alpha-video video { display: block; width: 100%; height: auto; cursor: pointer; background: transparent; transition: opacity 0.4s ease; }
-.alpha-video video.is-fading { opacity: 0; }
+.alpha-video video,
+.alpha-video canvas { display: block; width: 100%; height: auto; cursor: pointer; background: transparent; transition: opacity 0.4s ease; }
+.alpha-video.is-stacked video { position: absolute; inset: 0; height: 100%; opacity: 0; pointer-events: none; }
+.alpha-video.is-fading video,
+.alpha-video.is-fading canvas { opacity: 0; }
 .video-toggle {
   position: absolute;
   left: 0.5rem;
