@@ -383,7 +383,74 @@ document.querySelectorAll('.research-fig').forEach(fig => {
 })();
 
 /* ════════════════════════════════════════════════════
-   Keyed video: the renders have a near-black background (about rgb 17),
+   Alpha video: the file has a transparent background of its own (VP9 WebM
+   with alpha), so it is shown as is. Plays muted while on screen and loops
+   with a short break: at the end it holds the last frame, fades out, jumps
+   back to the start and fades in, so the restart is visible. A pause by the
+   viewer sticks. The file is only fetched once the figure first scrolls
+   into view.
+   ════════════════════════════════════════════════════ */
+
+document.querySelectorAll('.alpha-video').forEach(box => {
+  const video = box.querySelector('video');
+  const btn = box.querySelector('.video-toggle');
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const HOLD = 900, FADE = 400;   // ms on the last frame, ms per fade (matches the CSS)
+
+  let userPaused = false, inView = true, restarting = false, timers = [];
+
+  const setIcon = () => {
+    const running = !video.paused || restarting;
+    btn.innerHTML = running ? '<i class="fas fa-pause"></i>' : '<i class="fas fa-play"></i>';
+    btn.setAttribute('aria-label', running ? 'Pause' : 'Play');
+  };
+  const play = () => video.play().catch(() => {});
+
+  function cancelRestart() {
+    timers.forEach(clearTimeout);
+    timers = [];
+    restarting = false;
+    video.classList.remove('is-fading');
+  }
+
+  // the break between two runs: hold, fade out, rewind, fade back in while playing
+  video.addEventListener('ended', () => {
+    if (reduced) { setIcon(); return; }   // no automatic looping with reduced motion
+    restarting = true;
+    setIcon();
+    timers.push(setTimeout(() => {
+      video.classList.add('is-fading');
+      timers.push(setTimeout(() => {
+        video.currentTime = 0;
+        video.classList.remove('is-fading');
+        restarting = false;
+        if (!userPaused && inView) play();
+        setIcon();
+      }, FADE));
+    }, HOLD));
+  });
+  video.addEventListener('play', setIcon);
+  video.addEventListener('pause', setIcon);
+
+  const toggle = () => {
+    if (!video.paused || restarting) { userPaused = true; cancelRestart(); video.pause(); }
+    else { userPaused = false; play(); }
+    setIcon();
+  };
+  btn.addEventListener('click', toggle);
+  video.addEventListener('click', toggle);
+
+  if (reduced || !('IntersectionObserver' in window)) return;
+  new IntersectionObserver(([entry]) => {
+    inView = entry.isIntersecting;
+    if (inView) { if (!userPaused && !restarting) play(); }
+    else { cancelRestart(); if (!video.paused) video.pause(); setIcon(); }
+  }, { threshold: 0.5 }).observe(box);
+});
+
+/* ════════════════════════════════════════════════════
+   Keyed video (currently unused; kept for the Safari fallback): the renders
+   have a near-black background (about rgb 17),
    which is made transparent frame by frame on a canvas. Plays muted and
    looping while on screen; a pause by the viewer sticks. The file is only
    fetched once the figure first scrolls into view.

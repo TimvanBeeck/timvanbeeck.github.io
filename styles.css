@@ -1409,6 +1409,12 @@ a.embed-alt:hover { color: var(--accent); }
 .keyed-video.is-fallback canvas { display: none; }
 .keyed-video.is-fallback video { display: block; width: 100%; height: auto; border-radius: 6px; background: #111; }
 .keyed-video.is-fallback .video-toggle { display: none; }
+
+/* Video figure: the video itself has an alpha channel (VP9 WebM), so it sits
+   directly on the section background in light and dark mode */
+.alpha-video { position: relative; max-width: 22rem; margin: 0 auto; }
+.alpha-video video { display: block; width: 100%; height: auto; cursor: pointer; background: transparent; transition: opacity 0.4s ease; }
+.alpha-video video.is-fading { opacity: 0; }
 .video-toggle {
   position: absolute;
   left: 0.5rem;
